@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Star Battle, Queens, Bullpen</title>
+</head>
+
+<body>
+
+    <div id="game-container"></div>
+    <div style="margin-top: 20px;">
+        <button onclick="queenz.saveGame()">Сохранить игру</button>
+        <button onclick="queenz.loadGame()">Загрузить сохранение</button>
+        <button onclick="location.reload()">Новая игра</button>
+    </div>
+    <script>
+        class Queenz {
+            amount
+            x
+            y
+            board
+            validationDict
+            colors
+            colorIndex
+            constructor(amount) {
+                this.amount = amount
+                this.x = amount * 5
+                this.y = amount * 5
+                this.validationDict = {}
+                this.createBasicValidationDict()
+                this.colors = []
+                this.colorIndex = 0
+                for (let i = 0; i < this.x; i++) {
+                    this.colors.push(this.getRandomColor())
+                }
+            }
+            fillTheBoardWithQueenz(row = 0, col = 0, queensInRow = 0) {
+                if (row === this.x) return true
+
+                if (col === this.y) {
+                    if (queensInRow === this.amount) {
+                        return this.fillTheBoardWithQueenz(row + 1, 0, 0)
+                    }
+                    return false
+                }
+                if (this.amount - queensInRow > this.y - col) return false
+                let tryPutFirst = Math.random() > 0.5
+                let options = tryPutFirst ? ['put', 'skip'] : ['skip', 'put']
+                for (let option of options) {
+                    if (option === 'put') {
+                        if (queensInRow < this.amount &&
+                            !this.isDisabled(row, col) &&
+                            this.validationDict['vertical' + col].amountOfVerticalQueens < this.amount) {
+                            this.validationDict[row][col].isQueen = true
+                            this.validationDict['vertical' + col].amountOfVerticalQueens++
+                            this.validationDict[row].amountOfHorizontalQueens++
+
+                            if (this.fillTheBoardWithQueenz(row, col + 1, queensInRow + 1)) return true
+
+                            this.validationDict[row][col].isQueen = false
+                            this.validationDict['vertical' + col].amountOfVerticalQueens--
+                            this.validationDict[row].amountOfHorizontalQueens--
+                        }
+                    } else {
+                        if (this.fillTheBoardWithQueenz(row, col + 1, queensInRow)) return true
+                    }
+                }
+
+                return false
+            }
+
+            isDisabled(i, j) {
+                return this.validationDict?.[i - 1]?.[j - 1]?.isQueen || this.validationDict?.[i - 1]?.[j]?.isQueen || this.validationDict?.[i - 1]?.[j + 1]?.isQueen || this.validationDict?.[i]?.[j - 1]?.isQueen || this.validationDict?.[i]?.[j + 1]?.isQueen || this.validationDict?.[i + 1]?.[j - 1]?.isQueen || this.validationDict?.[i + 1]?.[j]?.isQueen || this.validationDict?.[i + 1]?.[j + 1]?.isQueen
+            }
+            checkIfGameIsReady() {
+                for (let i = 0; i < this.x; i++) {
+                    if (this.validationDict[i].amountOfHorizontalQueens !== this.amount || this.validationDict['vertical' + i].amountOfVerticalQueens !== this.amount) {
+                        return false
+                    }
+                }
+                return true
+            }
+            createBasicValidationDict() {
+                for (let i = 0; i < this.x; i++) {
+                    this.validationDict[i] = { amountOfHorizontalQueens: 0 }
+                    for (let j = 0; j < this.y; j++) {
+                        this.validationDict['vertical' + j] = { amountOfVerticalQueens: 0 }
+                        this.validationDict[i][j] = {
+                            isQueen: false
+                        }
+                    }
+                }
+            }
+            getRandomColor() {
+                return `rgb(${this.getRandomNumber(255, 100)}, ${this.getRandomNumber(255, 100)}, ${this.getRandomNumber(140, 100)})`
+            }
+            getRandomNumber(max, min) {
+                return Math.floor(Math.random() * (max - min + 1) + min)
+            }
+
+            fillTheRegions() {
+                let success = false
+                let attempts = 0
+
+                while (!success && attempts < 50) {
+                    attempts++
+                    try {
+                        this.resetColors()
+                        let microRegions = this.createMicroRegions()
+                        this.iterativeSeedGrowth(microRegions)
+                        if (this.iterativeMerge(microRegions)) {
+                            success = true
+                        }
+                    } catch (e) {
+                        console.warn("Attempt failed, retrying...")
+                    }
+                }
+            }
+
+            resetColors() {
+                for (let i = 0; i < this.x; i++) {
+                    for (let j = 0; j < this.y; j++) {
+                        this.validationDict[i][j].color = null
+                        this.validationDict[i][j].microId = null
+                    }
+                }
+            }
+
+            createMicroRegions() {
+                let micros = []
+                let id = 0
+                for (let i = 0; i < this.x; i++) {
+                    for (let j = 0; j < this.y; j++) {
+                        if (this.validationDict[i][j].isQueen) {
+                            this.validationDict[i][j].microId = id
+                            micros.push({ id, cells: [{ i, j }], isMerged: false })
+                            id++
+                        }
+                    }
+                }
+                return micros
+            }
+
+            iterativeSeedGrowth(micros) {
+                let frontier = []
+                micros.forEach(m => frontier.push({ id: m.id, i: m.cells[0].i, j: m.cells[0].j }))
+
+                let filled = micros.length
+                const total = this.x * this.y
+
+                while (filled < total && frontier.length > 0) {
+                    let idx = Math.floor(Math.random() * frontier.length)
+                    let curr = frontier[idx]
+
+                    let neighbors = [[0, 1], [0, -1], [1, 0], [-1, 0]].sort(() => Math.random() - 0.5)
+                    let moved = false
+
+                    for (let [di, dj] of neighbors) {
+                        let ni = curr.i + di, nj = curr.j + dj
+                        if (this.validationDict[ni]?.[nj] && this.validationDict[ni][nj].microId === null) {
+                            this.validationDict[ni][nj].microId = curr.id
+                            micros[curr.id].cells.push({ i: ni, j: nj })
+                            frontier.push({ id: curr.id, i: ni, j: nj })
+                            filled++
+                            moved = true
+                            break
+                        }
+                    }
+                    if (!moved) frontier.splice(idx, 1)
+                }
+            }
+
+            iterativeMerge(micros) {
+                let finalColorsAssigned = 0
+
+                for (let g = 0; g < this.x; g++) {
+                    let available = micros.find(m => !m.isMerged)
+                    if (!available) break
+
+                    let group = [available]
+                    available.isMerged = true
+
+                    let failSafe = 0
+                    while (group.length < this.amount && failSafe < 100) {
+                        failSafe++
+                        let neighbors = this.getNeighborMicros(group, micros)
+                        if (neighbors.length > 0) {
+                            let next = neighbors[Math.floor(Math.random() * neighbors.length)]
+                            next.isMerged = true
+                            group.push(next)
+                        } else {
+                            return false
+                        }
+                    }
+
+                    if (group.length === this.amount) {
+                        let color = this.colors[g]
+                        group.forEach(m => {
+                            m.cells.forEach(c => this.validationDict[c.i][c.j].color = color)
+                        })
+                        finalColorsAssigned++
+                    }
+                }
+                return finalColorsAssigned === this.x
+            }
+
+            getNeighborMicros(group, allMicros) {
+                let groupIds = new Set(group.map(m => m.id))
+                let found = new Set()
+
+                for (let m of group) {
+                    for (let c of m.cells) {
+                        let neighbors = [[0, 1], [0, -1], [1, 0], [-1, 0]]
+                        for (let [di, dj] of neighbors) {
+                            let ni = c.i + di, nj = c.j + dj
+                            let nId = this.validationDict[ni]?.[nj]?.microId
+                            if (nId !== undefined && nId !== null && !groupIds.has(nId)) {
+                                if (!allMicros[nId].isMerged) found.add(allMicros[nId])
+                            }
+                        }
+                    }
+                }
+                return Array.from(found)
+            }
+            render(isLoad = false, playerState = null) {
+                if (!isLoad) {
+                    this.fillTheRegions()
+                }
+                const container = document.getElementById('game-container')
+                if (!container) {
+                    console.error("Контейнер #game-container не найден!")
+                    return
+                }
+
+                container.innerHTML = ''
+                let isDrawing = false
+                let drawMode = null
+
+                window.onmouseup = () => {
+                    isDrawing = false
+                    drawMode = null
+                }
+
+                container.style.display = 'grid'
+                container.style.gridTemplateColumns = `repeat(${this.x}, 40px)`
+                container.style.gridTemplateRows = `repeat(${this.y}, 40px)`
+                container.style.gap = '1px'
+                container.style.backgroundColor = '#ccc'
+                container.style.border = '2px solid #333'
+                container.style.width = 'fit-content'
+
+                for (let i = 0; i < this.x; i++) {
+                    for (let j = 0; j < this.y; j++) {
+                        const cell = document.createElement('div')
+                        cell.classList.add('cell')
+                        cell.style.width = '40px'
+                        cell.style.height = '40px'
+                        cell.style.backgroundColor = this.validationDict[i][j].color
+                        cell.style.border = '1px solid #333'
+                        cell.style.display = 'flex'
+                        cell.style.alignItems = 'center'
+                        cell.style.justifyContent = 'center'
+                        cell.style.fontSize = '24px'
+                        cell.style.cursor = 'pointer'
+                        cell.style.userSelect = 'none'
+
+                        // UDALIT POTOM ETO, ETO DLYA TESTIROVANIYA
+                        // if (this.validationDict[i][j].isQueen) {
+                        //     cell.innerText = '👑'
+                        // } else {
+                        //     cell.innerText = ''
+                        // }
+
+                        const updateCell = (mode) => {
+                            if (this.validationDict[i][j].playerHasQueen) return
+
+                            if (mode === 'dot') {
+                                cell.innerText = '•'
+                            } else if (mode === 'empty') {
+                                cell.innerText = ''
+                            }
+                        }
+                        cell.onmousedown = (e) => {
+                            isDrawing = true
+                            if (!this.validationDict[i][j].playerHasQueen) {
+                                drawMode = (cell.innerText === '•') ? 'empty' : 'dot'
+                                updateCell(drawMode)
+                            }
+                        }
+
+                        cell.onmouseenter = () => {
+                            if (isDrawing) {
+                                updateCell(drawMode)
+                            }
+                        }
+                        cell.onmouseup = () => {
+                            isDrawing = false
+                        }
+
+                        let touchTimer = null
+
+                        const toggleQueen = () => {
+                            if (this.validationDict[i][j].playerHasQueen) {
+                                this.validationDict[i][j].playerHasQueen = false
+                                cell.innerText = ''
+                            } else {
+                                this.validationDict[i][j].playerHasQueen = true
+                                cell.innerText = '👑'
+                            }
+                            this.checkWinCondition()
+                        }
+
+                        cell.ontouchstart = (e) => {
+                            isDrawing = true
+                            drawMode = (cell.innerText === '•') ? 'empty' : 'dot'
+                            updateCell(drawMode)
+
+                            touchTimer = setTimeout(() => {
+                                isDrawing = false
+                                toggleQueen()
+                                if (navigator.vibrate) navigator.vibrate(50)
+                            }, 400)
+                        }
+
+                        cell.ontouchmove = (e) => {
+                            if (isDrawing) {
+                                const touch = e.touches[0]
+                                const target = document.elementFromPoint(touch.clientX, touch.clientY);
+
+                                if (target && target.classList.contains('cell')) {
+                                    clearTimeout(touchTimer)
+                                    target.dispatchEvent(new Event('mouseenter'))
+                                }
+                            }
+                        }
+
+                        cell.ontouchend = () => {
+                            clearTimeout(touchTimer)
+                            isDrawing = false
+                        }
+
+                        cell.oncontextmenu = (e) => {
+                            e.preventDefault()
+                            toggleQueen()
+                        }
+
+                        window.onmouseup = () => {
+                            isDrawing = false
+                        }
+                        if (isLoad && playerState) {
+                            const state = playerState[i][j]
+                            this.validationDict[i][j].playerHasQueen = state.playerHasQueen
+                            cell.innerText = state.currentText
+                        }
+                        container.appendChild(cell)
+                    }
+                }
+            }
+            checkWinCondition() {
+                const playerQueens = []
+                const regionCounts = {}
+
+                for (let i = 0; i < this.x; i++) {
+                    for (let j = 0; j < this.y; j++) {
+                        const cellData = this.validationDict[i][j]
+                        if (cellData.playerHasQueen) {
+                            playerQueens.push({ r: i, c: j, color: cellData.color })
+                            if (!regionCounts[cellData.color]) regionCounts[cellData.color] = 0
+                            regionCounts[cellData.color]++
+                        }
+                    }
+                }
+                if (playerQueens.length !== this.x * this.amount) {
+                    console.log("Недостаточно или слишком много корон")
+                    return false
+                }
+
+                for (let i = 0; i < this.x; i++) {
+                    let rowCount = playerQueens.filter(q => q.r === i).length
+                    let colCount = playerQueens.filter(q => q.c === i).length
+
+                    if (rowCount !== this.amount || colCount !== this.amount) {
+                        console.log(`Ошибка в ряду или колонке ${i}`)
+                        return false
+                    }
+                }
+
+                for (let color of this.colors) {
+                    if ((regionCounts[color] || 0) !== this.amount) {
+                        console.log(`Ошибка в цветовой зоне ${color}`)
+                        return false
+                    }
+                }
+
+                for (let i = 0; i < playerQueens.length; i++) {
+                    for (let j = i + 1; j < playerQueens.length; j++) {
+                        const q1 = playerQueens[i]
+                        const q2 = playerQueens[j]
+                        if (Math.abs(q1.r - q2.r) <= 1 && Math.abs(q1.c - q2.c) <= 1) {
+                            console.log(`Короны на [${q1.r},${q1.c}] и [${q2.r},${q2.c}] касаются!`)
+                            return false
+                        }
+                    }
+                }
+
+                alert("Поздравляю! Вы победили!")
+                return true
+            }
+            saveGame() {
+                const gameState = []
+
+                for (let i = 0; i < this.x; i++) {
+                    gameState[i] = []
+                    for (let j = 0; j < this.y; j++) {
+                        gameState[i][j] = {
+                            playerHasQueen: this.validationDict[i][j].playerHasQueen || false,
+                            currentText: document.querySelectorAll('.cell')[i * this.x + j].innerText
+                        }
+                    }
+                }
+
+                localStorage.setItem('queenz_save_slot', JSON.stringify({
+                    x: this.x,
+                    y: this.y,
+                    amount: this.amount,
+                    colors: this.colors,
+                    validationDict: this.validationDict,
+                    playerState: gameState
+                }))
+
+                console.log("Игра сохранена!")
+            }
+            loadGame() {
+                const savedData = localStorage.getItem('queenz_save_slot')
+                if (!savedData) {
+                    alert("Сохранений не найдено!")
+                    return
+                }
+
+                const data = JSON.parse(savedData)
+                this.x = data.x
+                this.y = data.y
+                this.amount = data.amount
+                this.colors = data.colors
+                this.validationDict = data.validationDict
+
+                this.renderFromSave(data.playerState)
+                console.log("Игра загружена!")
+            }
+
+            renderFromSave(playerState) {
+                this.render(true, playerState)
+            }
+            init() {
+                this.fillTheBoardWithQueenz()
+                this.render()
+            }
+        }
+
+
+
+        const queenz = new Queenz(2)
+        queenz.init()
+
+    </script>
+
+</body>
+
+</html>
